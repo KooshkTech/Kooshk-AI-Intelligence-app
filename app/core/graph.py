@@ -8,15 +8,15 @@ import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from loguru import logger
 
 from app.config import settings
 from app.core.state import GraphState
 from app.security.spotlighting import build_spotlighted_context
 from app.services.llm_service import generate
-from app.services.rag_service import run_rag
+from app.services.rag_service import retrieve_rag_chunks, run_rag_only
 from app.services.router_service import classify_intent
 from app.services.sql_service import SQLService
-
 
 sql_service = SQLService()
 
@@ -52,13 +52,10 @@ def route_intent(state: GraphState) -> dict:
 
 
 def retrieve_rag(state: GraphState) -> dict:
-    response = run_rag(state["question"], flags=state.get("flags", {}))
+    chunks = retrieve_rag_chunks(state["question"], flags=state.get("flags", {}))
     return {
-        "retrieved_chunks": response.sources,
-        "spotlighted_context": build_spotlighted_context([
-            type("Chunk", (), {"text": s, "source": s, "score": 0.0})()
-            for s in response.sources
-        ]),
+        "retrieved_chunks": chunks,
+        "spotlighted_context": build_spotlighted_context(chunks),
         # "rag_cache_hit": response.cache_hit,
         # "cache_hits": {"rag_answer": response.cache_hit},
     }
@@ -72,14 +69,16 @@ def generate_sql_node(state: GraphState) -> dict:
     }
 
 
-
 def request_sql_approval(state: GraphState) -> dict:
-    approval = interrupt({
-        "type": "sql_approval_required",
-        "sql": state["generated_sql"],
-        "explanation": state["sql_explanation"],
-    })
+    approval = interrupt(
+        {
+            "type": "sql_approval_required",
+            "sql": state["generated_sql"],
+            "explanation": state["sql_explanation"],
+        }
+    )
     return {"sql_approved": approval.get("approved", False)}
+
 
 def execute_sql(state: GraphState) -> dict:
     """Execute approved SQL and store results."""
@@ -90,9 +89,9 @@ def execute_sql(state: GraphState) -> dict:
     try:
         rows = sql_service.execute_sql(sql)
         return {"sql_rows": rows}
-    except Exception as exc:
-        return {"sql_rows": [], "final_answer": f"SQL execution failed: {exc}"}
-
+    except Exception:
+        logger.exception("Approved SQL execution failed")
+        return {"sql_rows": [], "final_answer": "SQL execution failed."}
 
 
 def generate_answer(state: GraphState) -> dict:
@@ -116,10 +115,8 @@ def generate_answer(state: GraphState) -> dict:
     if intent == "hybrid":
         return _generate_hybrid_answer(state)
 
-    response = run_rag(state["question"], flags=state.get("flags", {}))
-    chunk_previews = [
-        chunk.model_dump() for chunk in response.metadata.retrieved_chunks
-    ]
+    response = run_rag_only(state["question"], flags=state.get("flags", {}))
+    chunk_previews = [chunk.model_dump() for chunk in response.metadata.retrieved_chunks]
 
     return {
         "final_answer": response.answer,
@@ -140,7 +137,9 @@ def _generate_hybrid_answer(state: GraphState) -> dict:
 
     sql_section = ""
     if rows:
-        sql_section = f"=== Database Query Results ===\n```\n{_safe_json_dumps(rows, indent=2)}\n```\n"
+        sql_section = (
+            f"=== Database Query Results ===\n```\n{_safe_json_dumps(rows, indent=2)}\n```\n"
+        )
 
     rag_section = f"=== Retrieved Documents ===\n{rag_context}\n" if rag_context else ""
 
@@ -158,16 +157,16 @@ def _generate_hybrid_answer(state: GraphState) -> dict:
         "confidence": 0.85,
     }
 
+
 def finalize(state: GraphState) -> dict:
     return {}
+
 
 def _get_checkpointer():
     conn = psycopg.connect(settings.database_url, autocommit=True)
     saver = PostgresSaver(conn=conn)
     saver.setup()
     return saver
-
-
 
 
 def build_graph():
@@ -196,5 +195,6 @@ def build_graph():
 
     checkpointer = _get_checkpointer()
     return builder.compile(checkpointer=checkpointer)
+
 
 graph = build_graph()

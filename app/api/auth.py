@@ -1,4 +1,3 @@
-
 import psycopg2
 from fastapi import APIRouter, HTTPException, Request, status
 
@@ -6,11 +5,12 @@ from app.config import settings
 from app.middleware.auth import create_access_token, hash_password, verify_password
 from app.middleware.rate_limiter import is_allowed_ip
 
-
 router = APIRouter(tags=["auth"])
+
 
 def _get_db_conn():
     return psycopg2.connect(settings.database_url)
+
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, body: dict) -> dict:
@@ -49,7 +49,6 @@ async def register(request: Request, body: dict) -> dict:
     return {"token": token}
 
 
-
 @router.post("/auth/login")
 async def login(request: Request, body: dict) -> dict:
     client_ip = request.client.host if request.client else "unknown"
@@ -70,7 +69,7 @@ async def login(request: Request, body: dict) -> dict:
     conn = _get_db_conn()
     cur = conn.cursor()
     cur.execute(
-        "SELECT password_hash, is_admin FROM users WHERE username = %s",
+        "SELECT password_hash FROM users WHERE username = %s",
         (username,),
     )
     row = cur.fetchone()
@@ -80,5 +79,5 @@ async def login(request: Request, body: dict) -> dict:
     if row is None or not verify_password(password, row[0]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    token = create_access_token(username, is_admin=bool(row[1]))
+    token = create_access_token(username)
     return {"token": token}

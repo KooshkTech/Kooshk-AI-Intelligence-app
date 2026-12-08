@@ -39,6 +39,9 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - TAVILY_API_KEY=${TAVILY_API_KEY}
       - JWT_SECRET=${JWT_SECRET}
+      - SQL_DATABASE_URL=${SQL_DATABASE_URL:-}
+      - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
+      - SQL_STATEMENT_TIMEOUT_MS=${SQL_STATEMENT_TIMEOUT_MS:-5000}
       - LOG_JSON=false
       - LOG_LEVEL=INFO
       # Self-RAG / reflection tuning (overridable via host .env)

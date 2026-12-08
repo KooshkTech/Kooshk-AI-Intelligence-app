@@ -1,3 +1,4 @@
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,9 @@ class Settings(BaseSettings):
     qdrant_collection: str = "documents"
 
     database_url: str = "postgresql://postgres:postgres@localhost:5432/adv_rag"
+    sql_database_url: str = ""
+    sql_max_rows: int = 1_000
+    sql_statement_timeout_ms: int = 5_000
 
     upstash_redis_url: str = ""
     upstash_redis_token: str = ""
@@ -27,7 +31,6 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-1"
 
     tavily_api_key: str = ""
-
 
     jwt_secret: str = ""
     jwt_expiration_minutes: int = 60
@@ -64,7 +67,6 @@ class Settings(BaseSettings):
     max_reflection_retries: int = 2
     self_reflective_enabled_by_default: bool = False
 
-
     vanna_model: str = "gpt-4o"
     vanna_temperature: float = 0.0
     vanna_seed: int = 42
@@ -72,17 +74,26 @@ class Settings(BaseSettings):
     log_json: bool = False
     log_level: str = "INFO"
 
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_jwt_secret(cls, value: str) -> str:
+        secret = value.strip()
+        if len(secret) < 32:
+            raise ValueError("JWT_SECRET must contain at least 32 characters")
+        if secret.lower() in {
+            "change-me-to-a-long-random-string",
+            "change-me",
+            "secret",
+        }:
+            raise ValueError("JWT_SECRET must not use a documented placeholder")
+        return secret
+
+    @model_validator(mode="after")
+    def validate_sql_database_url(self) -> "Settings":
+        sql_url = self.sql_database_url.strip()
+        if sql_url and sql_url == self.database_url.strip():
+            raise ValueError("SQL_DATABASE_URL must be a dedicated least-privilege connection")
+        return self
 
 
 settings = Settings()
-
-
-
-
-    
-
-
-
-    
-
-

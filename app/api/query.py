@@ -1,22 +1,27 @@
 import uuid
-from app.config import settings
+
 from fastapi import APIRouter, Depends, HTTPException
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.config import settings
+from app.core.graph import graph, sql_service
+from app.middleware.auth import User, get_current_user
 from app.middleware.rate_limiter import is_allowed_user
+from app.models import ChatResponse, PendingSQLBlock, QueryRequest
 from app.security.content_moderation import moderate_and_redact
 from app.security.input_guard import check_input_safe
 from app.security.input_restructuring import count_tokens, restructure_input
+from app.security.sql_approval import (
+    SqlApprovalForbidden,
+    SqlApprovalInactive,
+    SqlApprovalNotFound,
+    get_owned_pending_checkpoint,
+)
 from app.security.token_budget import check_budget, consume_budget
 
-from app.core.graph import graph
-from app.middleware.auth import User, get_current_user
-from app.models import ChatResponse, QueryRequest, PendingSQLBlock
-
-
-
 router = APIRouter(tags=["query"])
+
 
 def _estimate_tokens(question: str) -> int:
     return count_tokens(question) + settings.reserved_output_tokens
@@ -25,8 +30,6 @@ def _estimate_tokens(question: str) -> int:
 class SqlExecuteRequest(BaseModel):
     query_id: str
     approved: bool
-
-
 
 
 @router.post("/query", response_model=ChatResponse)
@@ -126,8 +129,20 @@ async def execute_sql(
     body: SqlExecuteRequest,
     user: User = Depends(get_current_user),
 ) -> ChatResponse:
-    
-    config = {"configurable": {"thread_id": body.query_id}}
+    try:
+        config = get_owned_pending_checkpoint(graph, body.query_id, user.username)
+    except SqlApprovalNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SqlApprovalForbidden as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SqlApprovalInactive as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if body.approved and not sql_service.execution_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="SQL execution is disabled until a read-only database is configured",
+        )
 
     result = graph.invoke(
         Command(resume={"approved": body.approved}),

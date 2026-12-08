@@ -53,7 +53,7 @@ The knowledge base is deliberately constructed with a **95% noise / 5% signal ra
 ### 🗄️ **Text2SQL + Approval**
 - 🧠 **LLM-generated SQL** from natural language
 - ✋ **Human-in-the-loop approval** via LangGraph interrupts
-- 🔒 **SELECT-only enforcement** with keyword blocklists
+- 🔒 **Allowlisted SELECT-only SQL**, owner-bound approval, row limits, and a dedicated read-only connection
 - 📊 **Schema introspection** auto-loaded from Postgres
 
 </td>
@@ -509,9 +509,15 @@ CACHE_TTL_SQL_GEN=86400
 CACHE_TTL_EMBEDDINGS=604800
 
 # 🔐 Auth & Security
-JWT_SECRET=change-me
+JWT_SECRET=<at-least-32-random-characters>
 RATE_LIMIT_REQUESTS=20
 MAX_TOKENS_PER_USER_DAILY=100000
+
+# Text2SQL stays disabled when this is empty. When enabled, this MUST use a
+# dedicated least-privilege role restricted to the seven operational tables.
+SQL_DATABASE_URL=
+SQL_MAX_ROWS=1000
+SQL_STATEMENT_TIMEOUT_MS=5000
 
 # 🔍 Retrieval Settings
 HYBRID_SEARCH_ENABLED=true
@@ -527,6 +533,12 @@ TAVILY_API_KEY=tvly-...
 STORAGE_BACKEND=local
 S3_CACHE_BUCKET=adv-rag-cache
 ```
+
+`JWT_SECRET` is mandatory and must be at least 32 characters; startup fails rather than
+issuing tokens with a weak default. SQL execution is disabled by default and cannot reuse
+`DATABASE_URL`. Even with a configured SQL role, requests are restricted to the seven
+approved operational tables, run in a read-only transaction, and require a pending
+approval owned by the authenticated user.
 
 See `.env.example` for the complete list.
 

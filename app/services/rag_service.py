@@ -13,28 +13,20 @@ from app.security.spotlighting import build_spotlighted_context
 from app.security.system_prompt import build_system_prompt
 from app.services.crag import crag_pipeline
 from app.services.embedding_service import embed_texts
-from app.services.reranking import Reranker
-from app.services.llm_service import generate
-from app.services.vector_store import search, hybrid_search, sparse_search
-from app.services.self_reflective import reflect_on_answer, should_regenerate
 from app.services.hyde import HyDERetriever
-from app.services.router_service import classify_intent
-from app.services.sql_service import SQLService
+from app.services.llm_service import generate
 from app.services.query_cache_service import query_cache
-
-
+from app.services.reranking import Reranker
+from app.services.router_service import classify_intent
+from app.services.self_reflective import reflect_on_answer, should_regenerate
+from app.services.sql_service import SQLService
+from app.services.vector_store import hybrid_search, search, sparse_search
 
 
 def _flag(flags: dict | None, key: str, default):
     if not isinstance(flags, dict):
         return default
     return flags.get(key, default)
-
-
-
-
-
-
 
 
 def _retrieve(question: str, flags: dict | None = None) -> list[RetrievedChunk]:
@@ -45,7 +37,6 @@ def _retrieve(question: str, flags: dict | None = None) -> list[RetrievedChunk]:
     enable_crag = bool(_flag(flags, "enable_crag", settings.crag_enabled_by_default))
 
     retrieve_k = settings.reranker_initial_top_k if rerank else final_top_k
-
 
     if hyde:
         chunks = HyDERetriever().retrieve(question, top_k=retrieve_k)
@@ -132,6 +123,14 @@ def _generate(
     )
 
 
+def retrieve_rag_chunks(question: str, flags: dict | None = None) -> list[RetrievedChunk]:
+    return _retrieve(question, flags=flags)
+
+
+def run_rag_only(question: str, flags: dict | None = None) -> ChatResponse:
+    chunks = retrieve_rag_chunks(question, flags=flags)
+    return _generate(question, chunks, flags=flags)
+
 
 def _run_sql_inline(question: str) -> ChatResponse:
     import json as _json
@@ -169,6 +168,7 @@ def _run_sql_inline(question: str) -> ChatResponse:
             metadata=ResponseMetadata(route="sql", retrieved_chunks=[]),
         )
 
+
 def _run_hybrid_inline(
     question: str, flags: dict | None
 ) -> tuple[ChatResponse, list[RetrievedChunk]]:
@@ -195,7 +195,10 @@ def _run_hybrid_inline(
 
     if rows:
         import json as _json
-        sql_section = f"\n=== Database Results ===\n```\n{_json.dumps(rows, indent=2, default=str)}\n```\n"
+
+        sql_section = (
+            f"\n=== Database Results ===\n```\n{_json.dumps(rows, indent=2, default=str)}\n```\n"
+        )
     user_msg = f"{sql_section}{spotlighted}\n\nQuestion: {question}"
     raw = generate(system, user_msg)["text"]
 
@@ -206,20 +209,15 @@ def _run_hybrid_inline(
         metadata=ResponseMetadata(
             route="hybrid",
             retrieved_chunks=[
-                RetrievedChunkPreview(text=c.text, source=c.source, score=c.score)
-                for c in chunks
+                RetrievedChunkPreview(text=c.text, source=c.source, score=c.score) for c in chunks
             ],
         ),
     )
     return response, chunks
 
 
-
-
 def run_rag(question: str, flags: dict | int | None = None) -> ChatResponse:
-    cache_ctx = (
-        _cache_context(flags) if isinstance(flags, dict) else _cache_context(None)
-    )
+    cache_ctx = _cache_context(flags) if isinstance(flags, dict) else _cache_context(None)
     cached = query_cache.get_rag_answer(question, cache_ctx)
     if cached is not None:
         resp = ChatResponse(**cached)
@@ -241,9 +239,7 @@ def run_rag(question: str, flags: dict | int | None = None) -> ChatResponse:
     if intent == "sql":
         response = _run_sql_inline(question)
     elif intent == "hybrid":
-        response, _ = _run_hybrid_inline(
-            question, flags if isinstance(flags, dict) else None
-        )
+        response, _ = _run_hybrid_inline(question, flags if isinstance(flags, dict) else None)
     else:
         chunks = _retrieve(question, flags=flags if isinstance(flags, dict) else None)
         response = _generate(question, chunks, flags=flags if isinstance(flags, dict) else None)
@@ -263,9 +259,6 @@ def _cache_context(flags: dict | None) -> dict:
     }
 
 
-
-
-
 def run_rag_with_trace(
     question: str, flags: dict | int | None = None
 ) -> tuple[ChatResponse, list[RetrievedChunk]]:
@@ -283,7 +276,6 @@ def run_rag_with_trace(
     chunks = _retrieve(question, flags=flags if isinstance(flags, dict) else None)
     response = _generate(question, chunks, flags=flags if isinstance(flags, dict) else None)
     return response, chunks
-
 
 
 run_rag_with_trace_no_cache = run_rag_with_trace
